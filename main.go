@@ -1,7 +1,11 @@
 package main
 
-import "github.com/smartcard-go/epost/cmd"
+import (
+	"os"
+
+	"github.com/smartcard-go/epost/internal/cli"
+)
 
 func main() {
-	cmd.Execute()
+	os.Exit(cli.Main(os.Args[1:]))
 }
