@@ -3,7 +3,6 @@ package cli
 import (
 	"crypto/tls"
 	"crypto/x509"
-	"errors"
 	"fmt"
 	"io"
 	stdmail "net/mail"
@@ -25,22 +24,6 @@ import (
 	"github.com/smartcard-go/smime"
 	"github.com/spf13/cobra"
 )
-
-// SendResultJSON is printed by `epost send --json`.
-type SendResultJSON struct {
-	From             string   `json:"from"`
-	Recipients       []string `json:"recipients"`
-	Subject          string   `json:"subject,omitempty"`
-	Signed           bool     `json:"signed"`
-	Encrypted        bool     `json:"encrypted"`
-	ProtectedHeaders bool     `json:"protected_headers"`
-	Cipher           string   `json:"cipher,omitempty"`
-	DryRun           bool     `json:"dry_run"`
-	OutputPath       string   `json:"output_path,omitempty"`
-	SMTPHost         string   `json:"smtp_host,omitempty"`
-	SMTPPort         int      `json:"smtp_port,omitempty"`
-	Bytes            int      `json:"bytes"`
-}
 
 func (a *App) sendCmd() *cobra.Command {
 	var (
@@ -148,14 +131,14 @@ func (a *App) sendCmd() *cobra.Command {
 			// Read body text and optional HTML / attachments.
 			textBody := body
 			if bodyFile != "" {
-				b, err := readMessageInput(a.In, cmd.CommandPath(), bodyFile)
+				b, err := readMessageInput(cmd.InOrStdin(), cmd.CommandPath(), bodyFile)
 				if err != nil {
 					return err
 				}
 				textBody = string(b)
-			} else if textBody == "" && htmlFile == "" && a.In != nil && !termio.IsTerminalReader(a.In) {
+			} else if textBody == "" && htmlFile == "" && cmd.InOrStdin() != nil && !termio.IsTerminalReader(cmd.InOrStdin()) {
 				// Allow piping body text on stdin when --body/--body-file is omitted.
-				b, err := io.ReadAll(a.In)
+				b, err := io.ReadAll(cmd.InOrStdin())
 				if err != nil {
 					return err
 				}
@@ -335,32 +318,15 @@ func (a *App) sendCmd() *cobra.Command {
 
 			// Save to file if --out was requested.
 			if outPath != "" {
-				if err := termio.Output(a.Out, outPath, rawMsg); err != nil {
+				if err := termio.Output(cmd.OutOrStdout(), outPath, rawMsg); err != nil {
 					return err
 				}
 			}
 
-			// Dry-run: emit MIME message (or JSON summary) without contacting SMTP.
+			// Dry-run: emit MIME message without contacting SMTP.
 			if dryRun {
-				if a.JSON {
-					res := SendResultJSON{
-						From:             envFrom,
-						Recipients:       envRecipients,
-						Subject:          subject,
-						Signed:           doSign,
-						Encrypted:        doEncrypt,
-						ProtectedHeaders: protectHeaders,
-						DryRun:           true,
-						OutputPath:       outPath,
-						Bytes:            len(rawMsg),
-					}
-					if doEncrypt {
-						res.Cipher = cipherAlg.String()
-					}
-					return a.report(&res, func(io.Writer) error { return nil })
-				}
 				if outPath == "" {
-					_, err := a.Out.Write(rawMsg)
+					_, err := cmd.OutOrStdout().Write(rawMsg)
 					return err
 				}
 				return nil
@@ -417,42 +383,24 @@ func (a *App) sendCmd() *cobra.Command {
 				return err
 			}
 
-			res := SendResultJSON{
-				From:             envFrom,
-				Recipients:       envRecipients,
-				Subject:          subject,
-				Signed:           doSign,
-				Encrypted:        doEncrypt,
-				ProtectedHeaders: protectHeaders,
-				DryRun:           false,
-				OutputPath:       outPath,
-				SMTPHost:         smtpHost,
-				SMTPPort:         smtpPort,
-				Bytes:            len(rawMsg),
+			s := sheet.New(cmd.OutOrStdout())
+			s.Row("Status", "sent")
+			s.Row("From", envFrom)
+			s.Row("To", strings.Join(envRecipients, ", "))
+			if subject != "" {
+				s.Row("Subject", subject)
+			}
+			if doSign {
+				s.Row("Signed", "yes (S/MIME)")
 			}
 			if doEncrypt {
-				res.Cipher = cipherAlg.String()
+				s.Row("Encrypted", "yes ("+cipherAlg.String()+")")
 			}
-			return a.report(&res, func(w io.Writer) error {
-				s := sheet.New(w)
-				s.Row("Status", "sent")
-				s.Row("From", res.From)
-				s.Row("To", strings.Join(res.Recipients, ", "))
-				if res.Subject != "" {
-					s.Row("Subject", res.Subject)
-				}
-				if res.Signed {
-					s.Row("Signed", "yes (S/MIME)")
-				}
-				if res.Encrypted {
-					s.Row("Encrypted", "yes ("+res.Cipher+")")
-				}
-				if res.ProtectedHeaders {
-					s.Row("Protected headers", "RFC 9788")
-				}
-				s.Row("SMTP", smtpHost)
-				return s.Flush()
-			})
+			if protectHeaders {
+				s.Row("Protected headers", "RFC 9788")
+			}
+			s.Row("SMTP", smtpHost)
+			return s.Flush()
 		},
 	}
 
@@ -513,6 +461,3 @@ func appendUniqueCert(certs []*x509.Certificate, c *x509.Certificate) []*x509.Ce
 	}
 	return append(certs, c)
 }
-
-// Keep errors import used if needed in future expansions.
-var _ = errors.Is

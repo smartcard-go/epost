@@ -2,7 +2,6 @@ package cli
 
 import (
 	"fmt"
-	"io"
 	"os"
 	"slices"
 	"sort"
@@ -39,33 +38,19 @@ var epostForbiddenSecretKeys = slices.Concat(
 // AccountConfig holds non-secret account and SMTP settings resolved from the
 // config file, environment variables, and defaults.
 type AccountConfig struct {
-	From           string `json:"from,omitempty"`
-	SMTPHost       string `json:"smtp_host,omitempty"`
-	SMTPPort       int    `json:"smtp_port,omitempty"`
-	SMTPUser       string `json:"smtp_user,omitempty"`
-	TLS            string `json:"tls,omitempty"`
-	MTLS           bool   `json:"mtls,omitempty"`
-	Sign           bool   `json:"sign,omitempty"`
-	Encrypt        bool   `json:"encrypt,omitempty"`
-	EncryptToSelf  bool   `json:"encrypt_to_self,omitempty"`
-	ProtectHeaders bool   `json:"protect_headers,omitempty"`
-	Cipher         string `json:"cipher,omitempty"`
-	Slot           string `json:"slot,omitempty"`
-	Reader         string `json:"reader,omitempty"`
-}
-
-// ResolvedConfigJSON is the non-secret configuration summary printed by
-// `epost config show`.
-type ResolvedConfigJSON struct {
-	ConfigFile string        `json:"config_file,omitempty"`
-	Account    string        `json:"account,omitempty"`
-	Accounts   []string      `json:"accounts,omitempty"`
-	Reader     string        `json:"reader,omitempty"`
-	CertsDir   string        `json:"certs_dir,omitempty"`
-	JSON       bool          `json:"json"`
-	Verbose    bool          `json:"verbose"`
-	Trace      bool          `json:"trace"`
-	Settings   AccountConfig `json:"settings"`
+	From           string
+	SMTPHost       string
+	SMTPPort       int
+	SMTPUser       string
+	TLS            string
+	MTLS           bool
+	Sign           bool
+	Encrypt        bool
+	EncryptToSelf  bool
+	ProtectHeaders bool
+	Cipher         string
+	Slot           string
+	Reader         string
 }
 
 func (a *App) loadConfig(cmd *cobra.Command) error {
@@ -91,7 +76,6 @@ func (a *App) loadConfig(cmd *cobra.Command) error {
 	}
 
 	a.ConfigUsed = usedFile
-	a.JSON = v.GetBool("json")
 	a.Verbose = v.GetBool("verbose")
 	a.Trace = v.GetBool("trace")
 	a.CertsDir = v.GetString("certs-dir")
@@ -269,66 +253,52 @@ func (a *App) configCmd() *cobra.Command {
 		Use:   "show",
 		Short: "show active config file and resolved non-secret settings",
 		Args:  cobra.NoArgs,
-		RunE: func(*cobra.Command, []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			certsDir := a.CertsDir
 			if certsDir == "" {
 				if st, err := a.store(); err == nil {
 					certsDir = st.Dir
 				}
 			}
-			out := ResolvedConfigJSON{
-				ConfigFile: a.ConfigUsed,
-				Account:    a.Account,
-				Accounts:   a.AccountNames,
-				Reader:     a.Reader,
-				CertsDir:   certsDir,
-				JSON:       a.JSON,
-				Verbose:    a.Verbose,
-				Trace:      a.Trace,
-				Settings:   a.Resolved,
+			s := sheet.New(cmd.OutOrStdout())
+			cfgFile := a.ConfigUsed
+			if cfgFile == "" {
+				cfgFile = "(none)"
 			}
-			return a.report(&out, func(w io.Writer) error {
-				s := sheet.New(w)
-				cfgFile := out.ConfigFile
-				if cfgFile == "" {
-					cfgFile = "(none)"
+			s.Row("Config file", cfgFile)
+			if a.Account != "" {
+				s.Row("Account", a.Account)
+			}
+			if len(a.AccountNames) > 0 {
+				s.Row("Accounts", strings.Join(a.AccountNames, ", "))
+			}
+			if a.Reader != "" {
+				s.Row("Reader", a.Reader)
+			}
+			if certsDir != "" {
+				s.Row("Certs dir", certsDir)
+			}
+			if a.Resolved.From != "" {
+				s.Row("From", a.Resolved.From)
+			}
+			if a.Resolved.SMTPHost != "" {
+				host := a.Resolved.SMTPHost
+				if a.Resolved.SMTPPort > 0 {
+					host = fmt.Sprintf("%s:%d", host, a.Resolved.SMTPPort)
 				}
-				s.Row("Config file", cfgFile)
-				if out.Account != "" {
-					s.Row("Account", out.Account)
-				}
-				if len(out.Accounts) > 0 {
-					s.Row("Accounts", strings.Join(out.Accounts, ", "))
-				}
-				if out.Reader != "" {
-					s.Row("Reader", out.Reader)
-				}
-				if out.CertsDir != "" {
-					s.Row("Certs dir", out.CertsDir)
-				}
-				if out.Settings.From != "" {
-					s.Row("From", out.Settings.From)
-				}
-				if out.Settings.SMTPHost != "" {
-					host := out.Settings.SMTPHost
-					if out.Settings.SMTPPort > 0 {
-						host = fmt.Sprintf("%s:%d", host, out.Settings.SMTPPort)
-					}
-					s.Row("SMTP", host)
-				}
-				if out.Settings.SMTPUser != "" {
-					s.Row("SMTP user", out.Settings.SMTPUser)
-				}
-				if out.Settings.TLS != "" {
-					s.Row("TLS", out.Settings.TLS)
-				}
-				if out.Settings.Cipher != "" {
-					s.Row("Cipher", out.Settings.Cipher)
-				}
-				s.Row("JSON", strconv.FormatBool(out.JSON))
-				s.Row("Trace", strconv.FormatBool(out.Trace))
-				return s.Flush()
-			})
+				s.Row("SMTP", host)
+			}
+			if a.Resolved.SMTPUser != "" {
+				s.Row("SMTP user", a.Resolved.SMTPUser)
+			}
+			if a.Resolved.TLS != "" {
+				s.Row("TLS", a.Resolved.TLS)
+			}
+			if a.Resolved.Cipher != "" {
+				s.Row("Cipher", a.Resolved.Cipher)
+			}
+			s.Row("Trace", strconv.FormatBool(a.Trace))
+			return s.Flush()
 		},
 	})
 	return cmd

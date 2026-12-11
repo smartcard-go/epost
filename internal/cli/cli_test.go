@@ -12,7 +12,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"math/big"
@@ -252,17 +251,13 @@ func TestEndToEndPIVSendVerifyDecryptAndRetiredSlot(t *testing.T) {
 	svc.AddReader("Generic PIV Reader (Alice)", &pcsctest.Card{Respond: aliceCard.Respond})
 	svc.AddReader("Generic PIV Reader (Bob)", &pcsctest.Card{Respond: bobCard.Respond})
 
-	// 1. `epost readers --json` sees both PIV cards.
-	out, _, err := runCLIWithTerminal(t, "", "readers", "--json")
+	// 1. `epost readers` sees both PIV cards.
+	out, _, err := runCLIWithTerminal(t, "", "readers")
 	if err != nil {
-		t.Fatalf("readers --json: %v", err)
+		t.Fatalf("readers: %v", err)
 	}
-	var readers []cli.ReaderJSON
-	if err := json.Unmarshal([]byte(out), &readers); err != nil {
-		t.Fatalf("unmarshal readers: %v\n%s", err, out)
-	}
-	if len(readers) != 2 || readers[0].PIV == "" || readers[1].PIV == "" {
-		t.Fatalf("expected 2 PIV readers, got %+v", readers)
+	if !strings.Contains(out, "Generic PIV Reader (Alice)") || !strings.Contains(out, "Generic PIV Reader (Bob)") || !strings.Contains(out, "PIV card") {
+		t.Fatalf("expected 2 PIV readers in output, got:\n%s", out)
 	}
 
 	// 2. Omitting --reader with 2 PIV cards returns a clear selection error.
@@ -286,7 +281,6 @@ func TestEndToEndPIVSendVerifyDecryptAndRetiredSlot(t *testing.T) {
 	sendOut, _, err := runCLIWithTerminal(t, "",
 		"--certs-dir", certsDir,
 		"--reader", "Alice",
-		"--json",
 		"skicka",
 		"--to", "bob@example.com",
 		"--subject", "Project Apollo Launch",
@@ -305,12 +299,10 @@ func TestEndToEndPIVSendVerifyDecryptAndRetiredSlot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("epost skicka: %v", err)
 	}
-	var sendRes cli.SendResultJSON
-	if err := json.Unmarshal([]byte(sendOut), &sendRes); err != nil {
-		t.Fatalf("unmarshal send result: %v\n%s", err, sendOut)
-	}
-	if sendRes.From != "alice@example.com" || !sendRes.Signed || !sendRes.Encrypted || !sendRes.ProtectedHeaders {
-		t.Fatalf("unexpected send result: %+v", sendRes)
+	for _, want := range []string{"sent", "alice@example.com", "yes (S/MIME)", "aes256-gcm", "RFC 9788"} {
+		if !strings.Contains(sendOut, want) {
+			t.Fatalf("send output missing %q:\n%s", want, sendOut)
+		}
 	}
 
 	smtpSrv.mu.Lock()
@@ -330,16 +322,14 @@ func TestEndToEndPIVSendVerifyDecryptAndRetiredSlot(t *testing.T) {
 	}
 
 	// 5. Inspect the encrypted wire message.
-	inspOut, _, err := runCLIWithTerminal(t, wireMsg, "inspect", "--json")
+	inspOut, _, err := runCLIWithTerminal(t, wireMsg, "inspect")
 	if err != nil {
 		t.Fatalf("inspect: %v", err)
 	}
-	var insp cli.InspectResultJSON
-	if err := json.Unmarshal([]byte(inspOut), &insp); err != nil {
-		t.Fatalf("unmarshal inspect: %v", err)
-	}
-	if insp.Kind != "auth-enveloped" || insp.Cipher != "aes256-gcm" || len(insp.Recipients) != 2 {
-		t.Fatalf("unexpected inspect output: %+v", insp)
+	for _, want := range []string{"auth-enveloped", "aes256-gcm", "Recipient 1", "Recipient 2"} {
+		if !strings.Contains(inspOut, want) {
+			t.Fatalf("inspect output missing %q:\n%s", want, inspOut)
+		}
 	}
 
 	// 6. Bob decrypts & verifies using PIV slot 9D (P-256 ECDH).
@@ -384,8 +374,12 @@ func TestEndToEndPIVSendVerifyDecryptAndRetiredSlot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sign: %v", err)
 	}
-	if _, _, err := runCLIWithTerminal(t, signedEML, "verify", "--roots", pki.caPEM, "--json"); err != nil {
+	verOut, _, err := runCLIWithTerminal(t, signedEML, "verify", "--roots", pki.caPEM)
+	if err != nil {
 		t.Fatalf("verify: %v", err)
+	}
+	if !strings.Contains(verOut, "valid") || !strings.Contains(verOut, "alice@example.com") {
+		t.Fatalf("unexpected verify output:\n%s", verOut)
 	}
 	if _, _, err := runCLIWithTerminal(t, signedEML, "--certs-dir", certsDir, "certs", "import", "-"); err != nil {
 		t.Fatalf("certs import from signed .eml: %v", err)
@@ -415,16 +409,14 @@ accounts:
 		t.Fatal(err)
 	}
 
-	out, _, err := runCLIWithTerminal(t, "", "--config", cfgPath, "--account", "personal", "config", "show", "--json")
+	out, _, err := runCLIWithTerminal(t, "", "--config", cfgPath, "--account", "personal", "config", "show")
 	if err != nil {
 		t.Fatalf("config show: %v", err)
 	}
-	var cfg cli.ResolvedConfigJSON
-	if err := json.Unmarshal([]byte(out), &cfg); err != nil {
-		t.Fatalf("unmarshal config show: %v\n%s", err, out)
-	}
-	if cfg.Account != "personal" || cfg.Settings.From != "alice@home.example" || cfg.Settings.SMTPHost != "smtp.home.example" {
-		t.Fatalf("unexpected resolved account config: %+v", cfg)
+	for _, want := range []string{"personal", "alice@home.example", "smtp.home.example:587"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("config show output missing %q:\n%s", want, out)
+		}
 	}
 
 	// 2. Reject secret keys in config file (both top-level and nested inside account!).
@@ -442,12 +434,36 @@ accounts:
 		t.Fatalf("expected cobrax.ErrHelpShown on missing arg, got %v (stderr=%q)", err, errOut)
 	}
 
-	// 4. Shell completions: `__complete send --cipher ""` returns our cipher list.
+	// 4. Shell completions: ciphers, retired decrypt slots, config file extensions, and no-file on zero-arg commands.
 	compOut, _, err := runCLIWithTerminal(t, "", "__complete", "send", "--cipher", "")
 	if err != nil {
 		t.Fatalf("__complete send --cipher: %v", err)
 	}
 	if !strings.Contains(compOut, "aes256-gcm") || !strings.Contains(compOut, "aes256-cbc") {
 		t.Fatalf("expected cipher completions, got:\n%s", compOut)
+	}
+
+	decSlotComp, _, err := runCLIWithTerminal(t, "", "__complete", "decrypt", "--slot", "")
+	if err != nil {
+		t.Fatalf("__complete decrypt --slot: %v", err)
+	}
+	if !strings.Contains(decSlotComp, "9d\t") || !strings.Contains(decSlotComp, "95\t") {
+		t.Fatalf("expected decrypt slot completions 9d..95, got:\n%s", decSlotComp)
+	}
+
+	cfgComp, _, err := runCLIWithTerminal(t, "", "__complete", "--config", "")
+	if err != nil {
+		t.Fatalf("__complete --config: %v", err)
+	}
+	if !strings.Contains(cfgComp, "yaml") || !strings.Contains(cfgComp, "toml") {
+		t.Fatalf("expected config file extension completions, got:\n%s", cfgComp)
+	}
+
+	readersComp, _, err := runCLIWithTerminal(t, "", "__complete", "readers", "")
+	if err != nil {
+		t.Fatalf("__complete readers: %v", err)
+	}
+	if !strings.Contains(readersComp, ":4") {
+		t.Fatalf("expected ShellCompDirectiveNoFileComp (:4) for zero-arg command readers, got:\n%s", readersComp)
 	}
 }

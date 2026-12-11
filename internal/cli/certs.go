@@ -3,24 +3,13 @@ package cli
 import (
 	"encoding/pem"
 	"fmt"
-	"io"
 	"time"
 
 	"github.com/smartcard-go/clikit/sheet"
 	"github.com/smartcard-go/clikit/termio"
+	"github.com/smartcard-go/epost/internal/certstore"
 	"github.com/spf13/cobra"
 )
-
-// StoredCertJSON is emitted by `epost certs list --json` and `import --json`.
-type StoredCertJSON struct {
-	Email       string    `json:"email"`
-	Subject     string    `json:"subject"`
-	Issuer      string    `json:"issuer"`
-	PublicKey   string    `json:"public_key"`
-	NotAfter    time.Time `json:"not_after"`
-	Fingerprint string    `json:"fingerprint"`
-	Path        string    `json:"path,omitempty"`
-}
 
 func (a *App) certsCmd() *cobra.Command {
 	cmd := &cobra.Command{
@@ -42,7 +31,7 @@ func (a *App) certsListCmd() *cobra.Command {
 		Use:   "list",
 		Short: "list stored recipient certificates",
 		Args:  cobra.NoArgs,
-		RunE: func(*cobra.Command, []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			st, err := a.store()
 			if err != nil {
 				return err
@@ -51,31 +40,22 @@ func (a *App) certsListCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			rows := make([]StoredCertJSON, 0, len(entries))
-			for _, e := range entries {
-				rows = append(rows, StoredCertJSON{
-					Email:       e.Email,
-					Subject:     e.Certificate.Subject.String(),
-					Issuer:      e.Certificate.Issuer.String(),
-					PublicKey:   sheet.PublicKeyName(e.Certificate.PublicKey),
-					NotAfter:    e.Certificate.NotAfter.UTC(),
-					Fingerprint: e.Fingerprint,
-					Path:        e.Path,
-				})
+			if len(entries) == 0 {
+				_, err := fmt.Fprintln(cmd.OutOrStdout(), "no recipient certificates stored")
+				return err
 			}
-			return a.report(rows, func(w io.Writer) error {
-				if len(rows) == 0 {
-					_, err := fmt.Fprintln(w, "no recipient certificates stored")
-					return err
-				}
-				now := time.Now()
-				s := sheet.New(w)
-				s.Header("email", "key", "expires", "subject")
-				for _, r := range rows {
-					s.Row(r.Email, r.PublicKey, sheet.ExpiresCell(r.NotAfter, now), r.Subject)
-				}
-				return s.Flush()
-			})
+			now := time.Now()
+			s := sheet.New(cmd.OutOrStdout())
+			s.Header("email", "key", "expires", "subject")
+			for _, e := range entries {
+				s.Row(
+					e.Email,
+					sheet.PublicKeyName(e.Certificate.PublicKey),
+					sheet.ExpiresCell(e.Certificate.NotAfter, now),
+					e.Certificate.Subject.String(),
+				)
+			}
+			return s.Flush()
 		},
 	}
 }
@@ -90,9 +70,9 @@ func (a *App) certsImportCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var imported []StoredCertJSON
+			var imported []certstore.Entry
 			for _, p := range args {
-				raw, err := readMessageInput(a.In, cmd.CommandPath(), p)
+				raw, err := readMessageInput(cmd.InOrStdin(), cmd.CommandPath(), p)
 				if err != nil {
 					return err
 				}
@@ -100,27 +80,15 @@ func (a *App) certsImportCmd() *cobra.Command {
 				if err != nil {
 					return fmt.Errorf("%s: %w", p, err)
 				}
-				for _, e := range entries {
-					imported = append(imported, StoredCertJSON{
-						Email:       e.Email,
-						Subject:     e.Certificate.Subject.String(),
-						Issuer:      e.Certificate.Issuer.String(),
-						PublicKey:   sheet.PublicKeyName(e.Certificate.PublicKey),
-						NotAfter:    e.Certificate.NotAfter.UTC(),
-						Fingerprint: e.Fingerprint,
-						Path:        e.Path,
-					})
-				}
+				imported = append(imported, entries...)
 			}
-			return a.report(imported, func(w io.Writer) error {
-				s := sheet.New(w)
-				s.Header("imported", "key", "expires")
-				now := time.Now()
-				for _, r := range imported {
-					s.Row(r.Email, r.PublicKey, sheet.ExpiresCell(r.NotAfter, now))
-				}
-				return s.Flush()
-			})
+			s := sheet.New(cmd.OutOrStdout())
+			s.Header("imported", "key", "expires")
+			now := time.Now()
+			for _, e := range imported {
+				s.Row(e.Email, sheet.PublicKeyName(e.Certificate.PublicKey), sheet.ExpiresCell(e.Certificate.NotAfter, now))
+			}
+			return s.Flush()
 		},
 	}
 }
@@ -131,7 +99,7 @@ func (a *App) certsExportCmd() *cobra.Command {
 		Use:   "export <EMAIL>",
 		Short: "export a stored recipient certificate in PEM format",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(_ *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			st, err := a.store()
 			if err != nil {
 				return err
@@ -141,7 +109,7 @@ func (a *App) certsExportCmd() *cobra.Command {
 				return err
 			}
 			pemBytes := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw})
-			return termio.Output(a.Out, outPath, pemBytes)
+			return termio.Output(cmd.OutOrStdout(), outPath, pemBytes)
 		},
 	}
 	cmd.Flags().StringVarP(&outPath, "out", "o", "", "write PEM certificate to file (default stdout)")
@@ -154,7 +122,7 @@ func (a *App) certsRemoveCmd() *cobra.Command {
 		Aliases: []string{"rm", "delete"},
 		Short:   "remove stored recipient certificate(s) for an email address",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(_ *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			st, err := a.store()
 			if err != nil {
 				return err
@@ -163,14 +131,8 @@ func (a *App) certsRemoveCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			res := struct {
-				Email   string `json:"email"`
-				Removed int    `json:"removed"`
-			}{Email: args[0], Removed: n}
-			return a.report(&res, func(w io.Writer) error {
-				_, err := fmt.Fprintf(w, "removed %d certificate(s) for %s\n", n, args[0])
-				return err
-			})
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "removed %d certificate(s) for %s\n", n, args[0])
+			return err
 		},
 	}
 }

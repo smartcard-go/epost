@@ -34,11 +34,31 @@ var (
 		"84\tRetired Key Management 3",
 		"85\tRetired Key Management 4",
 		"86\tRetired Key Management 5",
+		"87\tRetired Key Management 6",
+		"88\tRetired Key Management 7",
+		"89\tRetired Key Management 8",
+		"8a\tRetired Key Management 9",
+		"8b\tRetired Key Management 10",
+		"8c\tRetired Key Management 11",
+		"8d\tRetired Key Management 12",
+		"8e\tRetired Key Management 13",
+		"8f\tRetired Key Management 14",
+		"90\tRetired Key Management 15",
+		"91\tRetired Key Management 16",
+		"92\tRetired Key Management 17",
+		"93\tRetired Key Management 18",
+		"94\tRetired Key Management 19",
+		"95\tRetired Key Management 20",
 	}
 	mtlsSlotCompletions = []string{
 		"9a\tPIV Authentication (default)",
 		"9c\tDigital Signature",
 		"9e\tCard Authentication",
+	}
+	smtpPortCompletions = []string{
+		"587\tSubmission with STARTTLS (default)",
+		"465\tImplicit TLS / SMTPS",
+		"25\tPlaintext SMTP",
 	}
 )
 
@@ -59,67 +79,64 @@ func (a *App) completeAccounts(_ *cobra.Command, _ []string, _ string) ([]string
 }
 
 func (a *App) wireCompletions(root *cobra.Command) {
-	_ = root.RegisterFlagCompletionFunc("reader", cobrax.CompleteReaders(listReaders))
-	_ = root.RegisterFlagCompletionFunc("account", a.completeAccounts)
-	_ = root.MarkPersistentFlagFilename("config", "yaml", "yml", "toml", "json")
-	_ = root.MarkPersistentFlagDirname("certs-dir")
+	cobrax.RegisterFlagCompletions(root, map[string]cobrax.CompletionFunc{
+		"config":         cobrax.CompleteFileExts("yaml", "yml", "toml", "json"),
+		"reader":         cobrax.CompleteReaders(listReaders),
+		"account":        a.completeAccounts,
+		"certs-dir":      cobrax.CompleteDirs(),
+		"to":             a.completeCertEmails,
+		"cc":             a.completeCertEmails,
+		"bcc":            a.completeCertEmails,
+		"cipher":         cobrax.CompleteStatic(cipherCompletions...),
+		"hash":           cobrax.CompleteStatic(hashCompletions...),
+		"tls":            cobrax.CompleteStatic(tlsCompletions...),
+		"mtls-slot":      cobrax.CompleteStatic(mtlsSlotCompletions...),
+		"smtp-port":      cobrax.CompleteStatic(smtpPortCompletions...),
+		"recipient-cert": cobrax.CompleteFileExts("pem", "crt", "cer", "der"),
+		"ca-cert":        cobrax.CompleteFileExts("pem", "crt", "cer", "der"),
+		"roots":          cobrax.CompleteFileExts("pem", "crt", "cer", "der"),
+		"intermediates":  cobrax.CompleteFileExts("pem", "crt", "cer", "der"),
+		"crl":            cobrax.CompleteFileExts("crl", "pem", "der"),
+		"html":           cobrax.CompleteFileExts("html", "htm"),
+		"body-file":      cobrax.CompleteFileExts(),
+		"attach":         cobrax.CompleteFileExts(),
+	})
+
+	emailOutComp := cobrax.CompleteFileExts("eml", "msg", "txt")
 
 	if cmd, _, err := root.Find([]string{"send"}); err == nil && cmd != root {
-		_ = cmd.RegisterFlagCompletionFunc("to", a.completeCertEmails)
-		_ = cmd.RegisterFlagCompletionFunc("cc", a.completeCertEmails)
-		_ = cmd.RegisterFlagCompletionFunc("bcc", a.completeCertEmails)
-		_ = cmd.RegisterFlagCompletionFunc("cipher", cobrax.CompleteStatic(cipherCompletions...))
-		_ = cmd.RegisterFlagCompletionFunc("hash", cobrax.CompleteStatic(hashCompletions...))
-		_ = cmd.RegisterFlagCompletionFunc("tls", cobrax.CompleteStatic(tlsCompletions...))
 		_ = cmd.RegisterFlagCompletionFunc("slot", cobrax.CompleteStatic(signSlotCompletions...))
-		_ = cmd.RegisterFlagCompletionFunc("mtls-slot", cobrax.CompleteStatic(mtlsSlotCompletions...))
-		_ = cmd.MarkFlagFilename("recipient-cert", "pem", "crt", "cer", "der")
-		_ = cmd.MarkFlagFilename("ca-cert", "pem", "crt")
-		_ = cmd.MarkFlagFilename("html", "html", "htm")
-		_ = cmd.MarkFlagFilename("body-file")
-		_ = cmd.MarkFlagFilename("attach")
-		_ = cmd.MarkFlagFilename("out", "eml")
+		_ = cmd.RegisterFlagCompletionFunc("out", emailOutComp)
 	}
 
 	if cmd, _, err := root.Find([]string{"sign"}); err == nil && cmd != root {
-		cmd.ValidArgsFunction = cobrax.CompleteArgs(cobrax.CompleteFiles)
+		cmd.ValidArgsFunction = cobrax.CompleteArgs(cobrax.CompleteFilesArg("eml", "msg", "txt"))
 		_ = cmd.RegisterFlagCompletionFunc("slot", cobrax.CompleteStatic(signSlotCompletions...))
-		_ = cmd.RegisterFlagCompletionFunc("hash", cobrax.CompleteStatic(hashCompletions...))
-		_ = cmd.MarkFlagFilename("out", "eml")
+		_ = cmd.RegisterFlagCompletionFunc("out", emailOutComp)
 	}
 
 	if cmd, _, err := root.Find([]string{"encrypt"}); err == nil && cmd != root {
-		cmd.ValidArgsFunction = cobrax.CompleteArgs(cobrax.CompleteFiles)
-		_ = cmd.RegisterFlagCompletionFunc("to", a.completeCertEmails)
-		_ = cmd.RegisterFlagCompletionFunc("cipher", cobrax.CompleteStatic(cipherCompletions...))
-		_ = cmd.MarkFlagFilename("recipient-cert", "pem", "crt", "cer", "der")
-		_ = cmd.MarkFlagFilename("out", "eml")
+		cmd.ValidArgsFunction = cobrax.CompleteArgs(cobrax.CompleteFilesArg("eml", "msg", "txt"))
+		_ = cmd.RegisterFlagCompletionFunc("out", emailOutComp)
 	}
 
 	if cmd, _, err := root.Find([]string{"verify"}); err == nil && cmd != root {
-		cmd.ValidArgsFunction = cobrax.CompleteArgs(cobrax.CompleteFiles)
-		_ = cmd.MarkFlagFilename("roots", "pem", "crt")
-		_ = cmd.MarkFlagFilename("intermediates", "pem", "crt")
-		_ = cmd.MarkFlagFilename("crl", "crl", "pem", "der")
-		_ = cmd.MarkFlagFilename("out", "eml")
+		cmd.ValidArgsFunction = cobrax.CompleteArgs(cobrax.CompleteFilesArg("eml", "msg", "p7m", "p7s"))
+		_ = cmd.RegisterFlagCompletionFunc("out", emailOutComp)
 	}
 
 	if cmd, _, err := root.Find([]string{"decrypt"}); err == nil && cmd != root {
-		cmd.ValidArgsFunction = cobrax.CompleteArgs(cobrax.CompleteFiles)
+		cmd.ValidArgsFunction = cobrax.CompleteArgs(cobrax.CompleteFilesArg("eml", "msg", "p7m"))
 		_ = cmd.RegisterFlagCompletionFunc("slot", cobrax.CompleteStatic(decryptSlotCompletions...))
-		_ = cmd.MarkFlagFilename("roots", "pem", "crt")
-		_ = cmd.MarkFlagFilename("intermediates", "pem", "crt")
-		_ = cmd.MarkFlagFilename("out", "eml")
+		_ = cmd.RegisterFlagCompletionFunc("out", emailOutComp)
 	}
 
 	if cmd, _, err := root.Find([]string{"inspect"}); err == nil && cmd != root {
-		cmd.ValidArgsFunction = cobrax.CompleteArgs(cobrax.CompleteFiles)
+		cmd.ValidArgsFunction = cobrax.CompleteArgs(cobrax.CompleteFilesArg("eml", "msg", "p7m", "p7s", "p7c"))
 	}
 
 	if cmd, _, err := root.Find([]string{"certs", "import"}); err == nil && cmd != root {
-		cmd.ValidArgsFunction = func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
-			return []string{"pem", "crt", "cer", "der", "p7c", "p7s", "eml"}, cobra.ShellCompDirectiveFilterFileExt
-		}
+		cmd.ValidArgsFunction = cobrax.CompleteFileExts("pem", "crt", "cer", "der", "p7c", "p7s", "eml")
 	}
 
 	if cmd, _, err := root.Find([]string{"certs", "export"}); err == nil && cmd != root {
@@ -129,7 +146,7 @@ func (a *App) wireCompletions(root *cobra.Command) {
 			}
 			return a.completeCertEmails(c, args, toComplete)
 		}
-		_ = cmd.MarkFlagFilename("out", "pem", "crt")
+		_ = cmd.RegisterFlagCompletionFunc("out", cobrax.CompleteFileExts("pem", "crt"))
 	}
 
 	if cmd, _, err := root.Find([]string{"certs", "remove"}); err == nil && cmd != root {

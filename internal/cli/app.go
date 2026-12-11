@@ -4,12 +4,10 @@ package cli
 import (
 	"context"
 	"crypto"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
-	"os/signal"
 	"strings"
 
 	"github.com/smartcard-go/clikit/clierr"
@@ -40,7 +38,6 @@ type App struct {
 	Account    string
 	Reader     string
 	CertsDir   string
-	JSON       bool
 	Verbose    bool
 	Trace      bool
 
@@ -64,18 +61,7 @@ func NewApp() *App {
 
 // Main runs the epost CLI with SIGINT cancellation and returns the process exit code.
 func Main(args []string) int {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
-
-	app := NewApp()
-	err := app.Run(ctx, args)
-	if err == nil {
-		return clierr.ExitOK
-	}
-	if errors.Is(err, cobrax.ErrHelpShown) {
-		return clierr.ExitUsage
-	}
-	return clierr.ExitCode(err, classifyError)
+	return cobrax.Main(NewApp().rootCmd(), args, classifyError)
 }
 
 func classifyError(err error) (int, bool) {
@@ -120,7 +106,6 @@ func (a *App) rootCmd() *cobra.Command {
 	pf.StringVarP(&a.Reader, "reader", "r", "", "smart card reader name, substring, or 0-based index")
 	pf.StringVar(&a.Account, "account", "", "named account profile from config file")
 	pf.StringVar(&a.CertsDir, "certs-dir", "", "recipient certificate store directory")
-	pf.BoolVar(&a.JSON, "json", false, "emit machine-readable JSON output")
 	pf.BoolVarP(&a.Verbose, "verbose", "v", false, "show extra details")
 	pf.BoolVar(&a.Trace, "trace", false, "trace ISO 7816-4 APDUs to stderr (secrets redacted)")
 
@@ -140,15 +125,6 @@ func (a *App) rootCmd() *cobra.Command {
 	attachExamples(root)
 	cobrax.ApplyNoFileCompletions(root)
 	return root
-}
-
-func (a *App) report(v any, text func(io.Writer) error) error {
-	if a.JSON {
-		enc := json.NewEncoder(a.Out)
-		enc.SetIndent("", "  ")
-		return enc.Encode(v)
-	}
-	return text(a.Out)
 }
 
 func (a *App) store() (*certstore.Store, error) {
