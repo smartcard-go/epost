@@ -1,0 +1,91 @@
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
+version: 2
+
+project_name: epost
+
+before:
+  hooks:
+    - sh -c 'mkdir -p dist/completions && go run . completion bash > dist/completions/epost.bash && go run . completion zsh > dist/completions/_epost && go run . completion fish > dist/completions/epost.fish'
+
+builds:
+  - id: epost
+    main: .
+    binary: epost
+    ldflags:
+      - -s -w
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+      - windows
+      - darwin
+    goarch:
+      - arm64
+      - amd64
+
+archives:
+  - formats: [tar.gz]
+    files:
+      - LICENSE
+      - README.md
+      - src: dist/completions/*
+        dst: completions
+        strip_parent: true
+    name_template: >-
+      {{ .ProjectName }}_
+      {{- title .Os }}_
+      {{- if eq .Arch "amd64" }}x86_64
+      {{- else if eq .Arch "386" }}i386
+      {{- else }}{{ .Arch }}{{ end }}
+      {{- if .Arm }}v{{ .Arm }}{{ end }}
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+
+nfpms:
+  - &package
+    id: deb
+    ids: [epost]
+    package_name: epost
+    file_name_template: "{{ .PackageName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}{{ if .Arm }}v{{ .Arm }}{{ end }}"
+    maintainer: Christopher Lillthors <2980023+christopherL91@users.noreply.github.com>
+    vendor: smartcard-go
+    homepage: https://github.com/smartcard-go/epost
+    description: |-
+      SMTP email CLI with S/MIME signing and encryption via PIV smartcards.
+
+      epost signs, encrypts, verifies, and sends email using any NIST
+      SP 800-73-5 PIV smartcard.
+    license: MIT
+    section: utils
+    formats: [deb]
+    dependencies: [libpcsclite1]
+    recommends: [pcscd]
+    contents:
+      - src: LICENSE
+        dst: /usr/share/doc/epost/LICENSE
+        type: license
+      - src: dist/completions/epost.bash
+        dst: /usr/share/bash-completion/completions/epost
+      - src: dist/completions/_epost
+        dst: /usr/share/zsh/vendor-completions/_epost
+      - src: dist/completions/epost.fish
+        dst: /usr/share/fish/vendor_completions.d/epost.fish
+  - <<: *package
+    id: rpm
+    formats: [rpm]
+    dependencies: [pcsc-lite-libs]
+    recommends: [pcsc-lite]
+
+changelog:
+  use: github-native
+
+release:
+  github:
+    owner: smartcard-go
+    name: epost
+  footer: >-
+
+    ---
+
+    Released by [GoReleaser](https://github.com/goreleaser/goreleaser).
